@@ -12,6 +12,7 @@
 ## 部署（2026-10-26）
 - Repo（公開）：https://github.com/grethel1988-ai/neverland-flight-1
 - GitHub Pages：https://grethel1988-ai.github.io/neverland-flight-1/ （main 分支根目錄）
+- 開發者快捷鍵 F2/F3/F4 保留（只在 localhost/file: 生效，線上版無效）
 
 ## 下一步
 - 實機（平板／手機）試玩，確認不出現捲軸
