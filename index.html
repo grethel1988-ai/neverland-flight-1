@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=7">
+  <link rel="stylesheet" href="css/style.css?v=10">
 </head>
 <body>
   <div id="bg" class="bg"></div>
@@ -69,9 +69,18 @@
         <div class="hud-score"><span class="lbl">得分</span><b id="hud-score">0</b><small>/100</small><span class="sep"></span><span id="hud-count"></span></div>
       </header>
       <div class="quiz-body">
-        <aside class="passage glass" id="passage" hidden><h3 id="ps-title"></h3><p id="ps-text"></p></aside>
+        <aside class="passage glass" id="passage" hidden>
+          <div class="ps-head">
+            <h3 id="ps-title"></h3>
+            <button type="button" id="btn-speak-ps" class="btn-tts" title="朗讀短文">🔊 唸短文</button>
+          </div>
+          <p id="ps-text"></p>
+        </aside>
         <div class="qcard glass" id="qcard">
-          <div class="q-tag" id="q-tag"></div>
+          <div class="q-head">
+            <div class="q-tag" id="q-tag"></div>
+            <button type="button" id="btn-speak-q" class="btn-tts" title="朗讀題目">🔊 唸題目</button>
+          </div>
           <p class="q-text" id="q-text"></p>
           <div class="q-area" id="q-area"></div>
           <div class="q-actions"><button id="btn-check" class="btn-main small" hidden>確定答案</button></div>
@@ -91,7 +100,10 @@
         <h2>小熊軟糖吃光了……</h2>
         <div class="face big" id="over-face"></div>
         <p id="over-text"></p>
-        <button id="btn-retry" class="btn-main">再飛一次 ↺</button>
+        <div class="over-btns">
+          <button id="btn-over-report" class="btn-main small ghost">📊 查看診斷報告</button>
+          <button id="btn-retry" class="btn-main small">再飛一次 ↺</button>
+        </div>
       </div>
     </section>
 
@@ -109,15 +121,52 @@
           <div class="cert-foot"><span id="c-date"></span><span class="seal">仙塵<br>認證</span></div>
         </div>
       </div>
-      <div class="cert-btns"><button id="btn-print" class="btn-main small">列印證書 🖨</button><button id="btn-again" class="btn-main small ghost">重新闖關 ↺</button></div>
+      <div class="cert-btns">
+        <button id="btn-report" class="btn-main small">📊 學習診斷報告</button>
+        <button id="btn-print" class="btn-main small">列印證書 🖨</button>
+        <button id="btn-again" class="btn-main small ghost">重新闖關 ↺</button>
+      </div>
     </section>
   </main>
+
+  <!-- 學習診斷報告彈窗 -->
+  <div id="modal-report" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="rp-title">
+    <div class="report-card" id="report-card">
+      <header class="rp-head">
+        <div>
+          <p class="rp-kicker">✦ 永無島的初次飛翔・第一學習階段 ✦</p>
+          <h2 id="rp-title">學習診斷報告</h2>
+        </div>
+        <button type="button" id="btn-rp-close-x" class="rp-close-x" aria-label="關閉">✕</button>
+      </header>
+      <div class="rp-meta" id="rp-meta"></div>
+      <section class="rp-sec rp-diag">
+        <h3>📝 簡短診斷摘要</h3>
+        <p id="rp-summary"></p>
+        <p id="rp-weak-tags" class="rp-weak-tags"></p>
+      </section>
+      <section class="rp-sec">
+        <h3>📊 各能力指標表現</h3>
+        <div id="rp-inds" class="rp-inds"></div>
+      </section>
+      <section class="rp-sec">
+        <h3>🔍 答錯題目與解析 <small id="rp-wrong-count"></small></h3>
+        <div id="rp-wrongs" class="rp-wrongs"></div>
+      </section>
+      <footer class="rp-foot">
+        <button type="button" id="btn-rp-print" class="btn-main small">列印報告 🖨</button>
+        <button type="button" id="btn-rp-copy" class="btn-main small ghost-dark">複製摘要 📋</button>
+        <button type="button" id="btn-rp-close" class="btn-main small ghost-dark">關閉</button>
+      </footer>
+      <p id="rp-toast" class="rp-toast" aria-live="polite"></p>
+    </div>
+  </div>
 
   <div id="ghost" class="chip ghost-chip" hidden></div>
   <div id="dev" class="dev" hidden></div>
 
-  <script src="js/bank_mc.js?v=7"></script>
-  <script src="js/bank_drag.js?v=7"></script>
-  <script src="js/game.js?v=7"></script>
+  <script src="js/bank_mc.js?v=11"></script>
+  <script src="js/bank_drag.js?v=11"></script>
+  <script src="js/game.js?v=11"></script>
 </body>
 </html>

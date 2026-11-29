@@ -57,13 +57,100 @@ const DIFF = { 25: { name: '見習飛行員', lives: 5 }, 40: { name: '仙塵冒
 const GUMMY_COLORS = [['#ffd23f', '#e0a800'], ['#7ed957', '#3f9e2a'], ['#ff5a6e', '#c9223a']];
 const gummy = (k, lost) => { const [c, d] = GUMMY_COLORS[k % 3]; return `<svg class="gummy${lost ? ' lost' : ''}" viewBox="0 0 40 48" aria-hidden="true"><g fill="${c}" stroke="${d}" stroke-width="1.5"><circle cx="10" cy="8" r="6"/><circle cx="30" cy="8" r="6"/><ellipse cx="20" cy="15" rx="12" ry="10"/><ellipse cx="8" cy="28" rx="5" ry="6"/><ellipse cx="32" cy="28" rx="5" ry="6"/><ellipse cx="20" cy="32" rx="12" ry="13"/><ellipse cx="11" cy="43" rx="6" ry="4.5"/><ellipse cx="29" cy="43" rx="6" ry="4.5"/></g><ellipse cx="15" cy="27" rx="3" ry="6" fill="#fff" opacity=".55"/><circle cx="16" cy="14" r="1.6" fill="${d}"/><circle cx="24" cy="14" r="1.6" fill="${d}"/></svg>`; };
 const IND_NAME = { '3-Ⅰ-1': '注音拼讀', '3-Ⅰ-2': '注音識字', '3-Ⅰ-3': '注音表達', '4-Ⅰ-1': '常用字詞', '4-Ⅰ-2': '部首部件', '4-Ⅰ-3': '查字典', '4-Ⅰ-5': '筆畫筆順', '5-Ⅰ-2': '標點符號', '5-Ⅰ-3': '閱讀理解', '5-Ⅰ-7': '句子與連接詞', '四字語詞': '四字語詞' };
+const IND_ADVICE = {
+  '3-Ⅰ-1': '加強注音拼讀與聲調、結合韻及前後鼻音（ㄣ／ㄥ）的辨別練習',
+  '3-Ⅰ-2': '多透過注音讀本拼讀生字，建立字音與字形的連結',
+  '3-Ⅰ-3': '練習先唸出完整注音再對應寫出國字句子',
+  '4-Ⅰ-1': '從生活語境與繪本中多累積量詞、相反詞與常用字詞',
+  '4-Ⅰ-2': '觀察字的偏旁部首與部件組合，歸納同部首家族字',
+  '4-Ⅰ-3': '實際翻閱字典，熟悉部首查字法與剩餘筆畫數計算步驟',
+  '4-Ⅰ-5': '書寫時留意「先橫後豎、由上而下、由左而右」的基本筆順',
+  '5-Ⅰ-2': '朗讀句子感受疑問、驚訝與停頓語氣，分辨問號、驚嘆號與逗句號',
+  '5-Ⅰ-3': '閱讀短文時圈出人、事、時、地與事件順序，抓住重點訊息',
+  '5-Ⅰ-7': '練習用「因為…所以…」「雖然…但是…」等連接詞說完整句子',
+  '四字語詞': '搭配故事或造句理解常見四字語詞的意思與使用情境'
+};
 const TYPE_NAME = { mc: '選擇題', match: '拖曳配對', fill: '拖曳填空', cat: '分類題', order: '排序題' };
+// 老師端 Google Apps Script 接收網址（留空時僅於前端顯示與匯出，設定方式見 docs/google_sheets_setup.md）
+const REPORT_ENDPOINT = 'https://script.google.com/macros/s/AKfycbxHOCkmVw2lQKiaMK9zq-hMDr5jtfJq7yKvvyXSx3m9DqYO61V0KHJR3CTm07RNCpG6/exec';
+const NO_TTS_INDS = ['3-Ⅰ-1', '3-Ⅰ-2', '3-Ⅰ-3'];
+const isTTSBlocked = q => !q || NO_TTS_INDS.includes(q.ind) || !!q.noTTS;
 
 /* ---------- 狀態 ---------- */
-const S = { name: '', n: 0, partner: null, qs: [], i: 0, right: 0, lives: 0, stage: -1, answered: false };
+const S = { name: '', n: 0, partner: null, qs: [], i: 0, right: 0, lives: 0, stage: -1, answered: false, records: [], startTime: 0, status: '', submitted: false, mcOrder: [] };
+
+/* ---------- 語音朗讀（Web Speech API） ---------- */
+const hasTTS = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+let zhVoice = null, activeSpeakBtn = null;
+function pickZhVoice() {
+  if (!hasTTS) return;
+  const vs = speechSynthesis.getVoices();
+  zhVoice = vs.find(v => /zh[-_]TW/i.test(v.lang) && /HsiaoChen|Meijia|Google|Microsoft/i.test(v.name))
+    || vs.find(v => /zh[-_]TW/i.test(v.lang))
+    || vs.find(v => /^zh/i.test(v.lang)) || null;
+}
+if (hasTTS) { pickZhVoice(); speechSynthesis.onvoiceschanged = pickZhVoice; }
+function cleanForSpeech(t) {
+  return String(t || '')
+    .replace(/\{\}/g, '空格')
+    .replace(/[（(]\s*[）)]/g, '括號')
+    .replace(/_{2,}/g, '空格')
+    .replace(/\s+/g, ' ').trim();
+}
+function resetSpeakBtn(btn) {
+  if (!btn) return;
+  btn.classList.remove('speaking');
+  if (!btn.disabled && btn.dataset.label) btn.textContent = btn.dataset.label;
+}
+function stopSpeak() {
+  if (hasTTS) speechSynthesis.cancel();
+  resetSpeakBtn(activeSpeakBtn);
+  activeSpeakBtn = null;
+}
+function toggleSpeak(btn, text) {
+  if (!hasTTS || !btn || btn.disabled) return;
+  if (activeSpeakBtn === btn && speechSynthesis.speaking) { stopSpeak(); return; }
+  stopSpeak();
+  const clean = cleanForSpeech(text);
+  if (!clean) return;
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = 'zh-TW'; u.rate = 0.85; u.pitch = 1.02;
+  if (zhVoice) u.voice = zhVoice;
+  activeSpeakBtn = btn;
+  btn.classList.add('speaking');
+  btn.textContent = '⏹ 停止朗讀';
+  u.onend = u.onerror = () => { if (activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; } };
+  speechSynthesis.speak(u);
+}
+function buildQuestionSpeech(q) {
+  if (!q) return '';
+  let out = q.q;
+  if (q.type === 'mc' && S.mcOrder.length) {
+    out += '。' + S.mcOrder.map((oi, k) => `選項${'ABCD'[k]}，${q.opts[oi]}`).join('。');
+  } else if (q.type === 'fill' && q.text) {
+    out += '。句子是：' + q.text;
+  }
+  return out;
+}
+
+function escapeHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+function zhuyinHtml(text) {
+  return escapeHtml(text).replace(/([˙]?)([ㄅ-ㄩ]+)([˙ˊˇˋ]?)/g, (m, preDot, body, tone) => {
+    const isNeutral = preDot === '˙' || tone === '˙';
+    const sideTone = (!isNeutral && tone) ? tone : '';
+    if (body.length < 2 && !isNeutral && !sideTone) return m;
+    const cls = body.length >= 3 ? 'zy zy-3' : 'zy';
+    const chars = [...body].map(ch => `<span>${ch}</span>`).join('');
+    const dot = isNeutral ? '<span class="zy-dot">˙</span>' : '';
+    const t = sideTone ? `<span class="zy-t">${sideTone}</span>` : '';
+    return `<span class="${cls}"><span class="zy-b">${dot}${chars}</span>${t}</span>`;
+  });
+}
 
 /* ---------- 畫面切換 ---------- */
-function show(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); }
+function show(id) { stopSpeak(); document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); }
 function setBg(n) { $('#bg').style.backgroundImage = `url(${IMG(n)})`; }
 
 /* ---------- 打字機 ---------- */
@@ -138,6 +225,8 @@ function buildQuiz(n) {
 
 function startGame() {
   S.qs = buildQuiz(S.n); S.i = 0; S.right = 0; S.stage = -1; S.lives = DIFF[S.n].lives;
+  S.records = []; S.startTime = Date.now(); S.status = 'playing'; S.submitted = false;
+  closeReport();
   const p = PARTNERS[S.partner]; $('#fb-name').textContent = p.name; setFace(p.img);
   nextQuestion();
 }
@@ -192,9 +281,10 @@ function updateHud() {
 function setFace(img, mood) { const f = $('#fb-face'); f.style.backgroundImage = `url(${IMG(img)})`; f.className = 'face' + (mood ? ' ' + mood : ''); }
 
 function renderQuestion(q) {
-  S.answered = false; updateHud();
+  stopSpeak();
+  S.answered = false; S.mcOrder = []; updateHud();
   $('#q-tag').textContent = `${IND_NAME[q.ind] || q.ind}｜${TYPE_NAME[q.type]}`;
-  $('#q-text').textContent = q.q;
+  $('#q-text').innerHTML = zhuyinHtml(q.q);
   const ps = $('#passage');
   if (q.passage) { ps.hidden = false; $('#ps-title').textContent = q.title || '閱讀短文'; $('#ps-text').textContent = q.passage; } else ps.hidden = true;
   $('#btn-next').hidden = true; $('#btn-check').hidden = q.type === 'mc'; $('#btn-check').disabled = true;
@@ -202,22 +292,39 @@ function renderQuestion(q) {
   $('#fb-text').textContent = q.type === 'mc' ? '仔細看清楚，選出正確答案吧！' : '把答案卡片拖到框框裡（也可以先點卡片、再點框框）！';
   const area = $('#q-area'); area.innerHTML = '';
   if (q.type === 'mc') renderMC(q, area); else renderDrag(q, area);
+  // 設定語音朗讀按鈕（含考注音防爆雷）
+  const bq = $('#btn-speak-q'), bps = $('#btn-speak-ps');
+  if (!hasTTS) { bq.hidden = true; bps.hidden = true; }
+  else {
+    bq.hidden = false;
+    const blocked = isTTSBlocked(q);
+    bq.disabled = blocked;
+    bq.dataset.label = blocked ? '🔇 考注音不朗讀' : '🔊 唸題目';
+    bq.textContent = bq.dataset.label;
+    bq.title = blocked ? '本題測驗注音能力，暫停語音朗讀' : '點一下朗讀題目，再點停止';
+    bq.onclick = () => toggleSpeak(bq, buildQuestionSpeech(q));
+    if (q.passage) {
+      bps.hidden = false; bps.disabled = false;
+      bps.dataset.label = '🔊 唸短文'; bps.textContent = '🔊 唸短文';
+      bps.onclick = () => toggleSpeak(bps, `${q.title || ''}。${q.passage}`);
+    } else bps.hidden = true;
+  }
 }
 
 /* 選擇題 */
 function renderMC(q, area) {
-  const order = shuffle([0, 1, 2, 3]);
+  const order = shuffle([0, 1, 2, 3]); S.mcOrder = order;
   const box = document.createElement('div'); box.className = 'opts';
   order.forEach((oi, k) => {
     const b = document.createElement('button'); b.className = 'opt'; b.id = 'opt-' + k;
-    b.innerHTML = `<span class="k">${'ABCD'[k]}</span><span></span>`; b.lastChild.textContent = q.opts[oi];
+    b.innerHTML = `<span class="k">${'ABCD'[k]}</span><span>${zhuyinHtml(q.opts[oi])}</span>`;
     b.dataset.oi = oi;
     b.onclick = () => {
       if (S.answered) return;
       const ok = oi === q.ans;
       box.querySelectorAll('.opt').forEach(x => { x.disabled = true; });
       b.classList.add(ok ? 'right' : 'wrong');
-      judge(ok, q);
+      judge(ok, q, q.opts[oi], q.opts[q.ans]);
     };
     box.appendChild(b);
   });
@@ -227,22 +334,22 @@ function renderMC(q, area) {
 
 /* 拖拉題 */
 let selChip = null;
-function makeChip(text) { const c = document.createElement('div'); c.className = 'chip'; c.textContent = text; c.dataset.v = text; bindChip(c); return c; }
+function makeChip(text) { const c = document.createElement('div'); c.className = 'chip'; c.innerHTML = zhuyinHtml(text); c.dataset.v = text; bindChip(c); return c; }
 function renderDrag(q, area) {
   const zones = []; // {el, expect:[...], cap}
   const mkDrop = (expect, cap = 1) => { const d = document.createElement('div'); d.className = 'drop'; d.dataset.cap = cap; zones.push({ el: d, expect, cap }); return d; };
   let chips = [];
   if (q.type === 'match') {
     const g = document.createElement('div'); g.className = 'match-grid';
-    q.pairs.forEach(([l, r]) => { const row = document.createElement('div'); row.className = 'mrow'; row.innerHTML = `<span class="lbl"></span><span>→</span>`; row.firstChild.textContent = l; row.appendChild(mkDrop([r])); g.appendChild(row); });
+    q.pairs.forEach(([l, r]) => { const row = document.createElement('div'); row.className = 'mrow'; row.innerHTML = `<span class="lbl">${zhuyinHtml(l)}</span><span>→</span>`; row.appendChild(mkDrop([r])); g.appendChild(row); });
     area.appendChild(g); chips = q.pairs.map(p => p[1]);
   } else if (q.type === 'fill') {
     const t = document.createElement('div'); t.className = 'fill-text'; const parts = q.text.split('{}');
-    parts.forEach((s, k) => { t.appendChild(document.createTextNode(s)); if (k < parts.length - 1) t.appendChild(mkDrop([q.answers[k]])); });
+    parts.forEach((s, k) => { const sp = document.createElement('span'); sp.innerHTML = zhuyinHtml(s); t.appendChild(sp); if (k < parts.length - 1) t.appendChild(mkDrop([q.answers[k]])); });
     area.appendChild(t); chips = [...q.answers, ...(q.distract || [])];
   } else if (q.type === 'cat') {
     const row = document.createElement('div'); row.className = 'cat-row';
-    q.cats.forEach((c, ci) => { const col = document.createElement('div'); col.className = 'cat'; col.innerHTML = '<h4></h4>'; col.firstChild.textContent = c; const exp = q.items.filter(it => it[1] === ci).map(it => it[0]); col.appendChild(mkDrop(exp, exp.length)); row.appendChild(col); });
+    q.cats.forEach((c, ci) => { const col = document.createElement('div'); col.className = 'cat'; col.innerHTML = `<h4>${zhuyinHtml(c)}</h4>`; const exp = q.items.filter(it => it[1] === ci).map(it => it[0]); col.appendChild(mkDrop(exp, exp.length)); row.appendChild(col); });
     area.appendChild(row); chips = q.items.map(it => it[0]);
   } else if (q.type === 'order') {
     const row = document.createElement('div'); row.className = 'order-row';
@@ -259,12 +366,18 @@ function renderDrag(q, area) {
   chk.onclick = () => {
     if (S.answered) return;
     let ok = true;
-    zones.forEach(z => {
-      const got = [...z.el.querySelectorAll('.chip')].map(c => c.dataset.v).sort().join('|');
+    const gotList = [], expList = [];
+    zones.forEach((z, zi) => {
+      const vals = [...z.el.querySelectorAll('.chip')].map(c => c.dataset.v);
+      const got = vals.slice().sort().join('|');
       const good = got === z.expect.slice().sort().join('|');
       z.el.classList.add(good ? 'ok' : 'ng'); if (!good) ok = false;
+      if (q.type === 'match') { gotList.push(`${q.pairs[zi][0]}→${vals.join('、')}`); expList.push(`${q.pairs[zi][0]}→${z.expect.join('、')}`); }
+      else if (q.type === 'cat') { gotList.push(`${q.cats[zi]}：${vals.join('、')}`); expList.push(`${q.cats[zi]}：${z.expect.join('、')}`); }
+      else { gotList.push(vals.join('')); expList.push(z.expect.join('')); }
     });
-    chk.hidden = true; judge(ok, q);
+    const sep = q.type === 'order' ? ' → ' : '；';
+    chk.hidden = true; judge(ok, q, gotList.join(sep), expList.join(sep));
   };
   S.reveal = () => { zones.forEach(z => { z.el.innerHTML = ''; z.expect.forEach(v => { const c = [...pool.children].find(x => x.dataset.v === v); z.el.appendChild(c || makeChip(v)); }); }); S.refresh(); };
 }
@@ -284,7 +397,7 @@ function bindChip(c) {
     e.preventDefault();
     const sx = e.clientX, sy = e.clientY; let dragging = false; const ghost = $('#ghost');
     const move = ev => {
-      if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 6) { dragging = true; ghost.textContent = c.textContent; ghost.hidden = false; c.style.opacity = .35; }
+      if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 6) { dragging = true; ghost.innerHTML = c.innerHTML; ghost.hidden = false; c.style.opacity = .35; }
       if (dragging) {
         ghost.style.left = ev.clientX + 'px'; ghost.style.top = ev.clientY + 'px';
         document.querySelectorAll('.drop.hover').forEach(d => d.classList.remove('hover'));
@@ -316,8 +429,21 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- 判定 ---------- */
-function judge(ok, q) {
+function judge(ok, q, userAns = '', correctAns = '') {
+  stopSpeak();
   S.answered = true;
+  S.records.push({
+    index: S.records.length + 1,
+    ind: q.ind,
+    indName: IND_NAME[q.ind] || q.ind,
+    type: q.type,
+    typeName: TYPE_NAME[q.type] || q.type,
+    q: q.type === 'fill' && q.text ? `${q.q}（${q.text.replace(/\{\}/g, '＿')}）` : q.q,
+    ok: !!ok,
+    userAns: userAns || (ok ? '正確' : '錯誤'),
+    correctAns: correctAns || '',
+    exp: q.exp || ''
+  });
   const p = PARTNERS[S.partner];
   if (ok) { S.right++; burst(); setFace(p.img, 'happy'); }
   else { if (DIFF[S.n].lives) S.lives--; setFace(p.angry || p.img, p.angry ? 'angry' : ''); }
@@ -331,18 +457,24 @@ function judge(ok, q) {
 }
 
 function gameOver() {
+  S.status = 'failed';
   show('scr-over'); const p = PARTNERS[S.partner];
   $('#over-face').style.backgroundImage = `url(${IMG(p.angry || p.img)})`;
   $('#over-text').textContent = `${p.name}：「${S.name}，小熊軟糖都吃光了……不過別灰心，再試一次一定可以找到小熊的！」（答對 ${S.right} 題）`;
+  $('#btn-over-report').onclick = () => openReport();
   $('#btn-retry').onclick = () => startGame();
+  submitReport(buildReport());
 }
 
 async function finish() {
+  S.status = 'passed';
   $('#hud-bar').style.width = '100%';
+  submitReport(buildReport());
   await playStory(ENDING, 'coastal_scene_in_neverland', '任務完成！');
   showCert();
 }
 function showCert() {
+  if (!S.status || S.status === 'playing') S.status = 'passed';
   show('scr-cert'); setBg('neverland');
   const total = S.qs.length || S.n, rate = S.right / total;
   $('#c-name').textContent = S.name || '冒險者';
@@ -353,9 +485,154 @@ function showCert() {
   $('#c-rank').textContent = rate >= .9 ? '★★★ 金色仙塵勳章 ★★★' : rate >= .7 ? '★★ 銀色星光勳章 ★★' : '★ 勇氣小熊勳章 ★';
   const d = new Date(); $('#c-date').textContent = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
   burst(80);
-  $('#btn-print').onclick = () => window.print();
+  $('#btn-report').onclick = () => openReport();
+  $('#btn-print').onclick = () => {
+    document.documentElement.classList.remove('print-report');
+    document.body.classList.remove('print-report');
+    window.print();
+  };
   $('#btn-again').onclick = () => startGame();
 }
+
+/* ---------- 學習診斷報告與雲端蒐集 ---------- */
+function buildReport() {
+  const totalPlanned = S.qs.length || S.n || 25;
+  const answered = S.records.length;
+  const right = S.records.filter(r => r.ok).length;
+  const wrongRecords = S.records.filter(r => !r.ok);
+  const score = Math.round((answered ? right / totalPlanned : 0) * 100);
+  const byInd = {};
+  S.records.forEach(r => {
+    if (!byInd[r.ind]) byInd[r.ind] = { ind: r.ind, name: r.indName, total: 0, right: 0, wrong: 0 };
+    byInd[r.ind].total++;
+    if (r.ok) byInd[r.ind].right++; else byInd[r.ind].wrong++;
+  });
+  const indStats = Object.values(byInd).map(x => ({ ...x, rate: Math.round(x.right / x.total * 100) }))
+    .sort((a, b) => a.rate - b.rate || b.wrong - a.wrong);
+  const weakInds = indStats.filter(x => x.wrong > 0);
+  const strongInds = indStats.filter(x => x.wrong === 0 && x.total > 0);
+  const statusLabel = S.status === 'failed' ? '未通關（小熊軟糖用完）' : '已通關';
+  const name = S.name || '冒險者';
+  const diffName = (DIFF[S.n] || DIFF[25]).name;
+  const d = new Date();
+  const dateStr = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const durationSec = S.startTime ? Math.max(1, Math.round((Date.now() - S.startTime) / 1000)) : 0;
+
+  const indLabel = (ind, nm) => ind === nm ? ind : `${ind} ${nm}`;
+  let summary = '';
+  if (!answered) {
+    summary = `${name}尚未完成作答，開始冒險後即可產生完整學習診斷。`;
+  } else if (!weakInds.length) {
+    summary = `${name}本次以「${diffName}」難度完成測驗（答對 ${right}/${totalPlanned} 題，${score} 分），所有抽測的能力指標皆全數答對，基礎相當穩固！建議可挑戰更高題數難度，或邁向進階閱讀練習。`;
+  } else {
+    const topWeak = weakInds.slice(0, 3);
+    const weakText = topWeak.map(x => `${indLabel(x.ind, x.name)}（錯 ${x.wrong}/${x.total} 題）`).join('、');
+    const strongText = strongInds.length ? `在「${strongInds.slice(0, 3).map(x => x.name).join('、')}」表現穩定；` : '';
+    const advices = topWeak.map(x => IND_ADVICE[x.ind]).filter(Boolean).slice(0, 2).join('；並');
+    summary = `${name}本次以「${diffName}」難度作答 ${answered}/${totalPlanned} 題（答對 ${right} 題，得分 ${score} 分，${statusLabel}）。${strongText}答錯主要集中在：${weakText}。建議優先${advices}。`;
+  }
+  return {
+    timestamp: d.toISOString(), dateStr, name,
+    partner: PARTNERS[S.partner || 'michael'].name,
+    diff: diffName, status: statusLabel,
+    answered, totalPlanned, right, wrongCount: wrongRecords.length, score, durationSec,
+    indStats, weakInds, strongInds, wrongRecords, summary
+  };
+}
+
+function indLabel(ind, nm) { return ind === nm ? ind : `${ind} ${nm}`; }
+
+function openReport() {
+  stopSpeak();
+  const rp = buildReport();
+  const m = $('#modal-report');
+  $('#rp-meta').innerHTML = [
+    `<span>姓名：<b>${escapeHtml(rp.name)}</b></span>`,
+    `<span>難度：<b>${escapeHtml(rp.diff)}</b></span>`,
+    `<span>狀態：<b>${escapeHtml(rp.status)}</b></span>`,
+    `<span>得分：<b>${rp.score} / 100</b>（答對 ${rp.right} / ${rp.totalPlanned} 題）</span>`,
+    `<span>日期：<b>${escapeHtml(rp.dateStr)}</b></span>`
+  ].join('');
+  $('#rp-summary').textContent = rp.summary;
+  $('#rp-weak-tags').innerHTML = rp.weakInds.length
+    ? rp.weakInds.map(x => `<span class="rp-tag weak">需加強：${escapeHtml(indLabel(x.ind, x.name))}（錯 ${x.wrong} 題）</span>`).join('')
+    : '<span class="rp-tag good">★ 本次零錯題・全部指標達標</span>';
+  $('#rp-inds').innerHTML = rp.indStats.length
+    ? rp.indStats.map(x => {
+        const lv = x.rate >= 80 ? 'hi' : x.rate >= 60 ? 'mid' : 'lo';
+        return `<div class="ind-row"><div class="ind-top"><span>${escapeHtml(indLabel(x.ind, x.name))}</span><span>${x.right}/${x.total}（${x.rate}%）</span></div><div class="ind-bar"><i class="${lv}" style="width:${x.rate}%"></i></div></div>`;
+      }).join('')
+    : '<p>尚無作答紀錄。</p>';
+  $('#rp-wrong-count').textContent = `（共 ${rp.wrongCount} 題）`;
+  $('#rp-wrongs').innerHTML = rp.wrongRecords.length
+    ? rp.wrongRecords.map(w => `<article class="wrong-item">
+        <div class="wi-head"><span class="wi-badge">${escapeHtml(indLabel(w.ind, w.indName))}</span><span class="wi-type">第 ${w.index} 題｜${escapeHtml(w.typeName)}</span></div>
+        <div class="wi-q">${zhuyinHtml(w.q)}</div>
+        <div class="wi-ans"><span class="wi-user">✘ 你的作答：<b>${zhuyinHtml(w.userAns)}</b></span><span class="wi-right">✔ 正確答案：<b>${zhuyinHtml(w.correctAns)}</b></span></div>
+        ${w.exp ? `<div class="wi-exp">💡 解析：${zhuyinHtml(w.exp)}</div>` : ''}
+      </article>`).join('')
+    : '<div class="rp-perfect">🎉 太棒了！本次測驗沒有答錯任何題目！</div>';
+  $('#rp-toast').textContent = '';
+  m.hidden = false;
+  $('#btn-rp-close').onclick = $('#btn-rp-close-x').onclick = closeReport;
+  $('#btn-rp-print').onclick = () => {
+    const cleanup = () => {
+      document.documentElement.classList.remove('print-report');
+      document.body.classList.remove('print-report');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    document.documentElement.classList.add('print-report');
+    document.body.classList.add('print-report');
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+  };
+  $('#btn-rp-copy').onclick = () => copyReportText(rp);
+}
+function closeReport() { const m = $('#modal-report'); if (m) m.hidden = true; }
+function reportToText(rp) {
+  const lines = [
+    `【永無島的初次飛翔・學習診斷報告】`,
+    `姓名：${rp.name}｜難度：${rp.diff}｜狀態：${rp.status}`,
+    `得分：${rp.score} 分（答對 ${rp.right}/${rp.totalPlanned} 題）｜日期：${rp.dateStr}`,
+    `── 簡短診斷 ──`,
+    rp.summary,
+    `── 答錯能力指標 ──`,
+    rp.weakInds.length ? rp.weakInds.map(x => `• ${indLabel(x.ind, x.name)}：錯 ${x.wrong}/${x.total} 題（正確率 ${x.rate}%）`).join('\n') : '無（全對）',
+    `── 錯題明細（共 ${rp.wrongCount} 題）──`
+  ];
+  rp.wrongRecords.forEach((w, idx) => {
+    lines.push(`${idx + 1}. [${indLabel(w.ind, w.indName)}｜${w.typeName}] ${w.q}`);
+    lines.push(`   你的作答：${w.userAns} ｜ 正確答案：${w.correctAns}`);
+    if (w.exp) lines.push(`   解析：${w.exp}`);
+  });
+  return lines.join('\n');
+}
+async function copyReportText(rp) {
+  const txt = reportToText(rp);
+  try {
+    await navigator.clipboard.writeText(txt);
+    $('#rp-toast').textContent = '✔ 已複製診斷報告摘要，可直接貼到 LINE 或文件！';
+  } catch {
+    const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+    $('#rp-toast').textContent = '✔ 已複製診斷報告摘要！';
+  }
+}
+function submitReport(rp) {
+  if (!REPORT_ENDPOINT || S.submitted || !rp.answered) return;
+  S.submitted = true;
+  const payload = {
+    dateStr: rp.dateStr, name: rp.name, diff: rp.diff, partner: rp.partner, status: rp.status,
+    score: rp.score, right: rp.right, total: rp.totalPlanned, wrongCount: rp.wrongCount,
+    durationSec: rp.durationSec,
+    weakInds: rp.weakInds.map(x => `${indLabel(x.ind, x.name)}(錯${x.wrong}/${x.total})`).join('、') || '無',
+    summary: rp.summary,
+    wrongQuestions: rp.wrongRecords.map(w => `[${w.ind}] ${w.q}（答:${w.userAns}／正:${w.correctAns}）`).join('\n') || '無'
+  };
+  fetch(REPORT_ENDPOINT, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) }).catch(() => {});
+}
+$('#modal-report').addEventListener('click', e => { if (e.target.id === 'modal-report') closeReport(); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal-report').hidden) closeReport(); });
 
 /* ---------- 仙塵粒子 ---------- */
 const cv = $('#dust'), cx = cv.getContext('2d'); let parts = [];
@@ -395,6 +672,6 @@ addEventListener('keydown', e => {
 /* 預載圖片 */
 ['neverland', 'lost_boys_underground_home', 'coastal_scene_in_neverland', 'misty_forest', ...Object.values(CAST), 'tinker_bell_annoyed'].forEach(n => { const i = new Image(); i.src = IMG(n); });
 
-if (isLocal) window.__dbg = { S, show, setBg, renderQuestion, gameOver, showCert, playStory, STAGES, DIFF, PARTNERS, judge };
+if (isLocal) window.__dbg = { S, show, setBg, renderQuestion, gameOver, showCert, playStory, STAGES, DIFF, PARTNERS, judge, buildReport, openReport, isTTSBlocked };
 initTitle();
 })();
