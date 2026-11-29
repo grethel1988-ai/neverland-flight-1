@@ -12,7 +12,7 @@
 - **直式注音拼讀**：多符號或帶聲調注音自動轉為台灣課本標準直排（二三四聲在右側、輕聲點在上方）
 - 證書顯示得分；按鈕「學習診斷報告」「列印證書」「重新闖關」
 - 截圖與設計規範：`D:\永無島三部曲\畫面設計參考\`（給第二、三部統一風格）
-- 目前資源版本號：`bank_mc.js?v=13`、`bank_drag.js?v=12`、`game.js?v=12`、`style.css?v=10`（改 CSS/JS 後要遞增）
+- 目前資源版本號：`bank_mc.js?v=14`、`bank_drag.js?v=12`、`game.js?v=12`、`style.css?v=10`（改 CSS/JS 後要遞增）
 
 ## 部署（2026-10-26）
 - Repo（公開）：https://github.com/grethel1988-ai/neverland-flight-1
