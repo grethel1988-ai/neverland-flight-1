@@ -576,11 +576,15 @@ function openReport() {
   m.hidden = false;
   $('#btn-rp-close').onclick = $('#btn-rp-close-x').onclick = closeReport;
   $('#btn-rp-print').onclick = () => {
+    const origTitle = document.title;
+    const safeName = (rp.name || '冒險者').replace(/[\\/:*?"<>|]/g, '_');
     const cleanup = () => {
+      document.title = origTitle;
       document.documentElement.classList.remove('print-report');
       document.body.classList.remove('print-report');
       window.removeEventListener('afterprint', cleanup);
     };
+    document.title = `${safeName}-永無島1`;
     document.documentElement.classList.add('print-report');
     document.body.classList.add('print-report');
     window.addEventListener('afterprint', cleanup);
