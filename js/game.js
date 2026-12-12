@@ -79,23 +79,46 @@ const isTTSBlocked = q => !q || NO_TTS_INDS.includes(q.ind) || !!q.noTTS;
 /* ---------- 狀態 ---------- */
 const S = { name: '', n: 0, partner: null, qs: [], i: 0, right: 0, lives: 0, stage: -1, answered: false, records: [], startTime: 0, status: '', submitted: false, mcOrder: [] };
 
-/* ---------- 語音朗讀（Web Speech API） ---------- */
-const hasTTS = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
-let zhVoice = null, activeSpeakBtn = null;
+/* ---------- 語音朗讀（Edge-TTS 預錄 MP3 語音包＋Web Speech API 備援） ---------- */
+const AUDIO_MAP = window.AUDIO_MAP || {};
+const hasWebSpeech = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+const hasTTS = Object.keys(AUDIO_MAP).length > 0 || hasWebSpeech;
+let zhVoice = null, activeSpeakBtn = null, activeAudio = null, speakToken = 0;
 function pickZhVoice() {
-  if (!hasTTS) return;
+  if (!hasWebSpeech) return;
   const vs = speechSynthesis.getVoices();
-  zhVoice = vs.find(v => /zh[-_]TW/i.test(v.lang) && /HsiaoChen|Meijia|Google|Microsoft/i.test(v.name))
+  zhVoice = vs.find(v => /zh[-_]TW/i.test(v.lang) && /HsiaoYu|HsiaoChen|Meijia|Google|Microsoft/i.test(v.name))
     || vs.find(v => /zh[-_]TW/i.test(v.lang))
     || vs.find(v => /^zh/i.test(v.lang)) || null;
 }
-if (hasTTS) { pickZhVoice(); speechSynthesis.onvoiceschanged = pickZhVoice; }
+if (hasWebSpeech) { pickZhVoice(); speechSynthesis.onvoiceschanged = pickZhVoice; }
+const PUNCT_NAMES = {
+  '？': '問號', '?': '問號', '！': '驚嘆號', '!': '驚嘆號',
+  '。': '句號', '，': '逗號', ',': '逗號', '、': '頓號',
+  '：': '冒號', ':': '冒號', '；': '分號', ';': '分號',
+  '「': '上引號', '」': '下引號', '『': '雙引號開頭', '』': '雙引號結尾',
+  '……': '刪節號', '——': '破折號'
+};
 function cleanForSpeech(t) {
-  return String(t || '')
+  let s = String(t || '')
+    .replace(/\{name\}/g, '小勇士')
     .replace(/\{\}/g, '空格')
     .replace(/[（(]\s*[）)]/g, '括號')
     .replace(/_{2,}/g, '空格')
+    .replace(/[✨🔊⏹🔇▶↺📊🖨📋🧭🧸]/g, '')
     .replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (!/[\u4e00-\u9fffA-Za-z0-9]/.test(s)) {
+    const names = [];
+    for (let i = 0; i < s.length; ) {
+      const two = s.slice(i, i + 2);
+      if (PUNCT_NAMES[two]) { names.push(PUNCT_NAMES[two]); i += 2; }
+      else if (PUNCT_NAMES[s[i]]) { names.push(PUNCT_NAMES[s[i]]); i += 1; }
+      else i += 1;
+    }
+    if (names.length) return names.join('、');
+  }
+  return s;
 }
 function resetSpeakBtn(btn) {
   if (!btn) return;
@@ -103,34 +126,96 @@ function resetSpeakBtn(btn) {
   if (!btn.disabled && btn.dataset.label) btn.textContent = btn.dataset.label;
 }
 function stopSpeak() {
-  if (hasTTS) speechSynthesis.cancel();
+  speakToken++;
+  if (activeAudio) {
+    activeAudio.onended = activeAudio.onerror = null;
+    try { activeAudio.pause(); } catch (_) {}
+    activeAudio.src = '';
+    activeAudio = null;
+  }
+  if (hasWebSpeech) speechSynthesis.cancel();
   resetSpeakBtn(activeSpeakBtn);
   activeSpeakBtn = null;
 }
-function toggleSpeak(btn, text) {
-  if (!hasTTS || !btn || btn.disabled) return;
-  if (activeSpeakBtn === btn && speechSynthesis.speaking) { stopSpeak(); return; }
-  stopSpeak();
-  const clean = cleanForSpeech(text);
-  if (!clean) return;
-  const u = new SpeechSynthesisUtterance(clean);
+function speakWebFallback(text, btn, token) {
+  if (!hasWebSpeech || token !== speakToken) {
+    if (activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; }
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(text);
   u.lang = 'zh-TW'; u.rate = 0.85; u.pitch = 1.02;
   if (zhVoice) u.voice = zhVoice;
-  activeSpeakBtn = btn;
-  btn.classList.add('speaking');
-  btn.textContent = '⏹ 停止朗讀';
-  u.onend = u.onerror = () => { if (activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; } };
+  u.onend = u.onerror = () => { if (token === speakToken && activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; } };
   speechSynthesis.speak(u);
 }
-function buildQuestionSpeech(q) {
-  if (!q) return '';
-  let out = q.q;
-  if (q.type === 'mc' && S.mcOrder.length) {
-    out += '。' + S.mcOrder.map((oi, k) => `選項${'ABCD'[k]}，${q.opts[oi]}`).join('。');
-  } else if (q.type === 'fill' && q.text) {
-    out += '。句子是：' + q.text;
+function startSpeak(btn, textOrList, opts = {}) {
+  if (!hasTTS) return;
+  if (btn && btn.disabled) return;
+  stopSpeak();
+  const rawList = Array.isArray(textOrList) ? textOrList : [textOrList];
+  const parts = rawList.map(cleanForSpeech).filter(Boolean);
+  if (!parts.length) return;
+  const token = ++speakToken;
+  if (btn) {
+    activeSpeakBtn = btn;
+    btn.classList.add('speaking');
+    btn.textContent = '⏹ 停止朗讀';
   }
-  return out;
+  const urls = parts.map(p => AUDIO_MAP[p]);
+  if (urls.every(Boolean)) {
+    let idx = 0;
+    const playNext = () => {
+      if (token !== speakToken) return;
+      if (idx >= urls.length) {
+        activeAudio = null;
+        if (activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; }
+        return;
+      }
+      const a = new Audio(urls[idx++]);
+      activeAudio = a;
+      a.onended = playNext;
+      a.onerror = () => {
+        if (token !== speakToken) return;
+        activeAudio = null;
+        if (opts.silentFail) { if (activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; } }
+        else speakWebFallback(parts.slice(idx - 1).join('。'), btn, token);
+      };
+      const pr = a.play();
+      if (pr && pr.catch) {
+        pr.catch(err => {
+          if (token !== speakToken) return;
+          activeAudio = null;
+          if (err && err.name === 'NotAllowedError') {
+            if (activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; }
+          } else if (opts.silentFail) {
+            if (activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; }
+          } else {
+            speakWebFallback(parts.slice(idx - 1).join('。'), btn, token);
+          }
+        });
+      }
+    };
+    playNext();
+  } else if (!opts.silentFail) {
+    speakWebFallback(parts.join('。'), btn, token);
+  } else {
+    if (activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; }
+  }
+}
+function toggleSpeak(btn, textOrList) {
+  if (!hasTTS || !btn || btn.disabled) return;
+  if (activeSpeakBtn === btn) { stopSpeak(); return; }
+  startSpeak(btn, textOrList);
+}
+function buildQuestionSpeech(q) {
+  if (!q) return [];
+  if (q.type === 'mc' && S.mcOrder.length) {
+    return [q.q, ...S.mcOrder.flatMap((oi, k) => [`選項${'ABCD'[k]}`, q.opts[oi]])];
+  }
+  if (q.type === 'fill' && q.text) {
+    return [`${q.q}。句子是：${q.text}`];
+  }
+  return [q.q];
 }
 
 function escapeHtml(s) {
@@ -150,7 +235,7 @@ function zhuyinHtml(text) {
 }
 
 /* ---------- 畫面切換 ---------- */
-function show(id) { stopSpeak(); document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); }
+function show(id) { stopSpeak(); clearInterval(typeTimer); typeDone = null; document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); }
 function setBg(n) { $('#bg').style.backgroundImage = `url(${IMG(n)})`; }
 
 /* ---------- 打字機 ---------- */
@@ -166,6 +251,13 @@ function typeText(el, text, speed = 28) {
 /* ---------- 封面 ---------- */
 function initTitle() {
   setBg('cover'); show('scr-title'); typeText($('#prologue'), PROLOGUE, 35);
+  const bp = $('#btn-speak-prologue');
+  if (bp) {
+    bp.hidden = !hasTTS;
+    bp.dataset.label = '🔊 聽故事';
+    bp.textContent = bp.dataset.label;
+    bp.onclick = () => toggleSpeak(bp, PROLOGUE);
+  }
   document.querySelectorAll('.diff').forEach(b => b.onclick = () => {
     document.querySelectorAll('.diff').forEach(x => x.classList.remove('on')); b.classList.add('on'); S.n = +b.dataset.n; $('#title-err').textContent = '';
   });
@@ -182,12 +274,19 @@ function initTitle() {
 function initPartner() {
   show('scr-partner'); setBg('misty_forest');
   const g = $('#partner-grid'); g.innerHTML = '';
+  const bpt = $('#btn-speak-partner');
+  if (bpt) { bpt.hidden = true; bpt.dataset.label = '🔊 重播'; bpt.textContent = '🔊 重播'; }
   Object.entries(PARTNERS).forEach(([k, p]) => {
     const c = document.createElement('button'); c.className = 'pcard'; c.id = 'partner-' + k;
     c.innerHTML = `<img src="${IMG(p.img)}" alt="${p.name}"><div class="pc-cap"><b>${p.name}</b><small>${p.tag}</small></div>`;
     c.onclick = () => {
       g.querySelectorAll('.pcard').forEach(x => x.classList.remove('on')); c.classList.add('on');
       S.partner = k; $('#pv-name').textContent = p.name; typeText($('#pv-text'), p.hello); $('#btn-partner-go').disabled = false;
+      if (bpt && hasTTS) {
+        bpt.hidden = false;
+        bpt.onclick = () => toggleSpeak(bpt, p.hello);
+        startSpeak(bpt, p.hello, { silentFail: true });
+      }
     };
     g.appendChild(c);
   });
@@ -236,11 +335,15 @@ function playStory(lines, bg, banner) {
   return new Promise(res => {
     show('scr-story'); setBg(bg); $('#st-banner').textContent = banner; $('#st-banner').hidden = !banner;
     const L = $('#st-left'), R = $('#st-right'); L.className = 'stand left'; R.className = 'stand right';
-    let k = 0, busy = false;
+    const bs = $('#btn-speak-story');
+    if (bs) { bs.hidden = !hasTTS; bs.dataset.label = '🔊 重播'; bs.textContent = '🔊 重播'; }
+    let k = 0, curRaw = '';
+    if (bs) bs.onclick = e => { e.stopPropagation(); if (curRaw) toggleSpeak(bs, curRaw); };
     const step = async () => {
       if (typeDone) { typeDone(); return; }
-      if (k >= lines.length) { $('#scr-story').onclick = null; res(); return; }
+      if (k >= lines.length) { stopSpeak(); $('#scr-story').onclick = null; res(); return; }
       const ln = lines[k++];
+      curRaw = ln.text;
       const text = ln.text.replace(/\{name\}/g, S.name);
       $('#st-name').textContent = ln.who;
       if (ln.img) {
@@ -249,6 +352,7 @@ function playStory(lines, bg, banner) {
         el.className = `stand ${ln.side} show${ln.angry ? ' angry' : ''}`;
         if (other.classList.contains('show')) other.classList.add('dim');
       }
+      if (hasTTS) startSpeak(bs, curRaw, { silentFail: true });
       typeText($('#st-text'), text);
     };
     $('#scr-story').onclick = step; step();

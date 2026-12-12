@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=11">
+  <link rel="stylesheet" href="css/style.css?v=12">
 </head>
 <body>
   <div id="bg" class="bg"></div>
@@ -24,6 +24,7 @@
       </div>
       <div class="vn-box title-vn">
         <div class="vn-name">前情提要</div>
+        <button type="button" id="btn-speak-prologue" class="btn-tts vn-tts" title="朗讀前情提要">🔊 聽故事</button>
         <p id="prologue" class="vn-text"></p>
       </div>
       <div class="title-form glass">
@@ -43,7 +44,11 @@
     <section id="scr-partner" class="screen">
       <h2 class="scr-h">選一位夥伴陪你冒險！</h2>
       <div id="partner-grid" class="partner-grid"></div>
-      <div class="vn-box partner-vn"><div class="vn-name" id="pv-name">？？？</div><p id="pv-text" class="vn-text">點選一位夥伴，聽聽他想說什麼吧！</p></div>
+      <div class="vn-box partner-vn">
+        <div class="vn-name" id="pv-name">？？？</div>
+        <button type="button" id="btn-speak-partner" class="btn-tts vn-tts" hidden title="朗讀夥伴招呼語">🔊 重播</button>
+        <p id="pv-text" class="vn-text">點選一位夥伴，聽聽他想說什麼吧！</p>
+      </div>
       <button id="btn-partner-go" class="btn-main" disabled>就決定是你了！</button>
     </section>
 
@@ -54,6 +59,7 @@
       <div class="stand right" id="st-right"></div>
       <div class="vn-box story-vn" id="st-box">
         <div class="vn-name" id="st-name"></div>
+        <button type="button" id="btn-speak-story" class="btn-tts vn-tts" title="朗讀劇情對話">🔊 重播</button>
         <p class="vn-text" id="st-text"></p>
         <span class="vn-next">▼</span>
       </div>
@@ -167,6 +173,7 @@
 
   <script src="js/bank_mc.js?v=14"></script>
   <script src="js/bank_drag.js?v=12"></script>
-  <script src="js/game.js?v=12"></script>
+  <script src="js/audio_map.js?v=1"></script>
+  <script src="js/game.js?v=13"></script>
 </body>
 </html>
