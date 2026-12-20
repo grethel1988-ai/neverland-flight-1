@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-批次產生《永無島的初次飛翔 1》Edge-TTS 語音包（zh-TW-HsiaoYuNeural，語速 -12%）。
+批次產生《永無島的初次飛翔 1》Edge-TTS 語音包（zh-TW-HsiaoYuNeural，語速 +0%）。
 - 來源：js/bank_mc.js、js/bank_drag.js、js/game.js（前情提要、夥伴招呼、關卡劇情、結局劇情）
+- 破音字修正：整合全域 tw-edge-tts（g2pW 動態模型 + STATIC_DICT 台灣讀音修正），僅轉換朗讀文本，不影響畫面文字
 - 輸出：assets/audio/<hash>.mp3 與 js/audio_map.js
-- 支援增量生成（已存在的 MP3 會跳過），加 --force 可強制全部重錄，加 --prune 可清除未使用音檔。
+- 支援增量生成（已存在的 MP3 會跳過），加 --force 可強制全部重錄，加 --prune 可清除未使用音檔，加 --dry-run 可只掃描破音字修正清單。
 """
 
 import argparse
@@ -22,7 +23,13 @@ AUDIO_DIR = ROOT / "assets" / "audio"
 MAP_FILE = ROOT / "js" / "audio_map.js"
 
 VOICE = "zh-TW-HsiaoYuNeural"
-RATE = "-12%"
+RATE = "+0%"
+TW_TTS_DIR = Path(r"C:\Users\User\.gemini\config\skills\taiwan-tts-mp3\tw-edge-tts")
+# 避免 g2pW 在特殊題型／省略號語境下誤判的保護清單（維持原文朗讀）
+TW_FIX_SKIP = {
+    "不但……還……",   # 連接詞讀 ㄏㄞˊ，非還原 ㄏㄨㄢˊ
+    "眉開眼校",       # 錯別字辨識題干擾選項，讀 ㄒㄧㄠˋ
+}
 
 PUNCT_NAMES = {
     "？": "問號",
@@ -146,16 +153,39 @@ process.stdout.write(JSON.stringify(texts));
     return list(seen.keys())
 
 
-def text_to_filename(text: str) -> str:
-    h = hashlib.sha1(f"{VOICE}|{RATE}|{text}".encode("utf-8")).hexdigest()[:12]
+def normalize_batch_tw(texts: list[str]) -> list[str]:
+    """透過全域 tw-edge-tts（g2pW + STATIC_DICT）批次進行台灣破音字修正（只載入一次模型）。"""
+    if not TW_TTS_DIR.exists():
+        print(f"[警告] 找不到 tw-edge-tts 目錄：{TW_TTS_DIR}，略過破音字修正。", file=sys.stderr)
+        return texts
+    helper = (
+        "import json, sys\n"
+        "from normalizer import normalize_tw_text\n"
+        "items = json.loads(sys.stdin.read())\n"
+        "out = [normalize_tw_text(t) for t in items]\n"
+        "sys.stdout.write(json.dumps(out, ensure_ascii=False))\n"
+    )
+    res = subprocess.run(
+        ["uv", "run", "--directory", str(TW_TTS_DIR), "python", "-X", "utf8", "-c", helper],
+        input=json.dumps(texts, ensure_ascii=False),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return json.loads(res.stdout)
+
+
+def text_to_filename(spoken_text: str, voice: str, rate: str) -> str:
+    h = hashlib.sha1(f"{voice}|{rate}|{spoken_text}".encode("utf-8")).hexdigest()[:12]
     return f"{h}.mp3"
 
 
-async def synth_one(sem: asyncio.Semaphore, text: str, out_path: Path, retries: int = 4) -> tuple[bool, str]:
+async def synth_one(sem: asyncio.Semaphore, spoken_text: str, out_path: Path, voice: str, rate: str, retries: int = 4) -> tuple[bool, str]:
     async with sem:
         for attempt in range(1, retries + 1):
             try:
-                comm = edge_tts.Communicate(text, voice=VOICE, rate=RATE)
+                comm = edge_tts.Communicate(spoken_text, voice=voice, rate=rate)
                 await comm.save(str(out_path))
                 if out_path.exists() and out_path.stat().st_size > 0:
                     return True, ""
@@ -169,21 +199,40 @@ async def synth_one(sem: asyncio.Semaphore, text: str, out_path: Path, retries: 
 
 async def main_async(args):
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    voice = args.voice
+    rate = args.rate
     texts = extract_texts_via_node()
-    print(f"共擷取 {len(texts)} 段不重複語音文字（語音：{VOICE}，語速：{RATE}）")
+    print(f"共擷取 {len(texts)} 段不重複語音文字（語音：{voice}，語速：{rate}）")
+
+    if args.no_tw_fix:
+        spoken_list = list(texts)
+        print("已停用台灣破音字修正（--no-tw-fix）")
+    else:
+        print("正在執行 tw-edge-tts（g2pW）台灣破音字掃描與修正……", flush=True)
+        spoken_list = normalize_batch_tw(texts)
+        spoken_list = [orig if orig in TW_FIX_SKIP else fixed for orig, fixed in zip(texts, spoken_list)]
+        changed = [(orig, fixed) for orig, fixed in zip(texts, spoken_list) if orig != fixed]
+        print(f"破音字修正命中：{len(changed)} / {len(texts)} 段")
+        for idx, (orig, fixed) in enumerate(changed, 1):
+            print(f"  [{idx}] 原：{orig}")
+            print(f"      修：{fixed}")
+
+    if args.dry_run:
+        print("（--dry-run 模式，不產出或刪除任何音檔）")
+        return
 
     mapping: dict[str, str] = {}
     todo: list[tuple[str, Path]] = []
     keep_files: set[str] = set()
 
-    for t in texts:
-        fname = text_to_filename(t)
+    for orig, spoken in zip(texts, spoken_list):
+        fname = text_to_filename(spoken, voice, rate)
         rel = f"assets/audio/{fname}"
         fpath = AUDIO_DIR / fname
-        mapping[t] = rel
+        mapping[orig] = rel
         keep_files.add(fname)
         if args.force or not fpath.exists() or fpath.stat().st_size == 0:
-            todo.append((t, fpath))
+            todo.append((spoken, fpath))
 
     print(f"已存在跳過：{len(texts) - len(todo)}，本次需生成：{len(todo)}")
 
@@ -192,21 +241,21 @@ async def main_async(args):
         done = 0
         failed: list[tuple[str, str]] = []
 
-        async def runner(t: str, p: Path):
+        async def runner(spoken: str, p: Path):
             nonlocal done
-            ok, err = await synth_one(sem, t, p)
+            ok, err = await synth_one(sem, spoken, p, voice, rate)
             done += 1
             if not ok:
-                failed.append((t, err))
-                print(f"[失敗] ({done}/{len(todo)}) {t[:30]} -> {err}", flush=True)
+                failed.append((spoken, err))
+                print(f"[失敗] ({done}/{len(todo)}) {spoken[:30]} -> {err}", flush=True)
             elif done % 40 == 0 or done == len(todo):
                 print(f"進度：{done}/{len(todo)}", flush=True)
 
-        await asyncio.gather(*(runner(t, p) for t, p in todo))
+        await asyncio.gather(*(runner(s, p) for s, p in todo))
         if failed:
             print(f"\n共有 {len(failed)} 段生成失敗！", file=sys.stderr)
-            for t, err in failed[:10]:
-                print(f"  - {t[:40]}: {err}", file=sys.stderr)
+            for s, err in failed[:10]:
+                print(f"  - {s[:40]}: {err}", file=sys.stderr)
             sys.exit(1)
 
     if args.prune:
@@ -219,8 +268,8 @@ async def main_async(args):
 
     # 輸出 js/audio_map.js
     js_content = (
-        f"/* 自動產生：Edge-TTS 語音對照表（{VOICE} / {RATE}） */\n"
-        f"window.AUDIO_VOICE = {json.dumps(VOICE, ensure_ascii=False)};\n"
+        f"/* 自動產生：Edge-TTS 語音對照表（{voice} / {rate} / tw-edge-tts g2pW 破音字修正） */\n"
+        f"window.AUDIO_VOICE = {json.dumps(voice, ensure_ascii=False)};\n"
         f"window.AUDIO_MAP = {json.dumps(mapping, ensure_ascii=False, indent=2)};\n"
     )
     MAP_FILE.write_text(js_content, encoding="utf-8")
@@ -230,9 +279,17 @@ async def main_async(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="產生 Edge-TTS 靜態 MP3 語音包")
+    parser = argparse.ArgumentParser(description="產生 Edge-TTS 靜態 MP3 語音包（含 tw-edge-tts 台灣破音字修正）")
+    parser.add_argument(
+        "--voice",
+        default=VOICE,
+        help="Edge-TTS 語音代碼（男聲 zh-TW-YunJheNeural／女聲活潑 zh-TW-HsiaoChenNeural／女聲溫柔 zh-TW-HsiaoYuNeural）",
+    )
+    parser.add_argument("--rate", default=RATE, help="語速調整（例如 +0%%、-6%%、-12%%）")
     parser.add_argument("--force", action="store_true", help="強制重新生成所有音檔")
     parser.add_argument("--prune", action="store_true", help="刪除未被對照表引用的舊 MP3")
+    parser.add_argument("--dry-run", action="store_true", help="僅掃描並印出台灣破音字修正結果，不產出音檔")
+    parser.add_argument("--no-tw-fix", action="store_true", help="停用 tw-edge-tts 台灣破音字修正")
     parser.add_argument("--concurrency", type=int, default=6, help="同時生成的連線數（預設 6）")
     args = parser.parse_args()
     asyncio.run(main_async(args))

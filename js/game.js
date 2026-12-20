@@ -52,7 +52,7 @@ const ENDING = [
   { who: '麥克', img: 'michael', side: 'left', text: '小熊！！我找到你了！（緊緊抱住少了一隻眼睛的泰迪熊）謝謝你，{name}！' },
   { who: '彼得潘', img: 'peter', side: 'right', text: '哈哈！幹得好，{name}！你已經是真正的永無島勇士了！' },
   { who: '奇妙仙子', img: 'tink', side: 'right', text: '哼……這次就勉強承認你很厲害吧！這張證書是給你的！' } ];
-const PROLOGUE = '「只要想著快樂的事，你就能飛！」\n達林家最小的弟弟麥克緊緊抱著少了一隻眼睛的泰迪熊，在奇妙仙子金色仙塵的圍繞下，搖搖晃晃地飛進了永無島。然而，一陣怪風吹過，小熊玩偶掉進了島上的神祕角落！\n穿著狐狸裝的史萊特利、臭鼬裝的圖特斯等失落男孩決定組成「尋熊小隊」。樹叢裡傳來「滴答、滴答」的聲音……你，願意加入嗎？';
+const PROLOGUE = '「只要想著快樂的事，你就能飛！」\n達林家最小的弟弟麥克緊緊抱著少了一隻眼睛的泰迪熊，在奇妙仙子金色仙塵的圍繞下，搖搖晃晃地飛進了永無島。沒想到一陣怪風吹過，小熊玩偶掉進了島上的神祕角落！\n穿著狐狸裝的史萊特利、臭鼬裝的圖特斯等失落男孩決定組成「尋熊小隊」。樹叢裡傳來「滴答、滴答」的聲音……你願意一起加入嗎？';
 const DIFF = { 25: { name: '見習飛行員', lives: 5 }, 40: { name: '仙塵冒險家', lives: 7 }, 50: { name: '永無島英雄', lives: 10 } };
 const GUMMY_COLORS = [['#ffd23f', '#e0a800'], ['#7ed957', '#3f9e2a'], ['#ff5a6e', '#c9223a']];
 const gummy = (k, lost) => { const [c, d] = GUMMY_COLORS[k % 3]; return `<svg class="gummy${lost ? ' lost' : ''}" viewBox="0 0 40 48" aria-hidden="true"><g fill="${c}" stroke="${d}" stroke-width="1.5"><circle cx="10" cy="8" r="6"/><circle cx="30" cy="8" r="6"/><ellipse cx="20" cy="15" rx="12" ry="10"/><ellipse cx="8" cy="28" rx="5" ry="6"/><ellipse cx="32" cy="28" rx="5" ry="6"/><ellipse cx="20" cy="32" rx="12" ry="13"/><ellipse cx="11" cy="43" rx="6" ry="4.5"/><ellipse cx="29" cy="43" rx="6" ry="4.5"/></g><ellipse cx="15" cy="27" rx="3" ry="6" fill="#fff" opacity=".55"/><circle cx="16" cy="14" r="1.6" fill="${d}"/><circle cx="24" cy="14" r="1.6" fill="${d}"/></svg>`; };
@@ -143,7 +143,7 @@ function speakWebFallback(text, btn, token) {
     return;
   }
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'zh-TW'; u.rate = 0.85; u.pitch = 1.02;
+  u.lang = 'zh-TW'; u.rate = 1.0; u.pitch = 1.02;
   if (zhVoice) u.voice = zhVoice;
   u.onend = u.onerror = () => { if (token === speakToken && activeSpeakBtn === btn) { resetSpeakBtn(btn); activeSpeakBtn = null; } };
   speechSynthesis.speak(u);
@@ -627,7 +627,7 @@ function buildReport() {
   if (!answered) {
     summary = `${name}尚未完成作答，開始冒險後即可產生完整學習診斷。`;
   } else if (!weakInds.length) {
-    summary = `${name}本次以「${diffName}」難度完成測驗（答對 ${right}/${totalPlanned} 題，${score} 分），所有抽測的能力指標皆全數答對，基礎相當穩固！建議可挑戰更高題數難度，或邁向進階閱讀練習。`;
+    summary = `${name}本次以「${diffName}」難度完成測驗（答對 ${right}/${totalPlanned} 題，${score} 分），所有抽測的能力指標皆全數答對，基礎相當穩固！接下來可以挑戰更高題數，或試試進階的閱讀練習。`;
   } else {
     const topWeak = weakInds.slice(0, 3);
     const weakText = topWeak.map(x => `${indLabel(x.ind, x.name)}（錯 ${x.wrong}/${x.total} 題）`).join('、');
