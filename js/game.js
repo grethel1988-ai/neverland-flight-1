@@ -275,17 +275,17 @@ function initPartner() {
   show('scr-partner'); setBg('misty_forest');
   const g = $('#partner-grid'); g.innerHTML = '';
   const bpt = $('#btn-speak-partner');
-  if (bpt) { bpt.hidden = true; bpt.dataset.label = '🔊 重播'; bpt.textContent = '🔊 重播'; }
+  if (bpt) { bpt.hidden = true; bpt.dataset.label = '🔊 朗讀'; bpt.textContent = '🔊 朗讀'; }
   Object.entries(PARTNERS).forEach(([k, p]) => {
     const c = document.createElement('button'); c.className = 'pcard'; c.id = 'partner-' + k;
     c.innerHTML = `<img src="${IMG(p.img)}" alt="${p.name}"><div class="pc-cap"><b>${p.name}</b><small>${p.tag}</small></div>`;
     c.onclick = () => {
+      stopSpeak();
       g.querySelectorAll('.pcard').forEach(x => x.classList.remove('on')); c.classList.add('on');
       S.partner = k; $('#pv-name').textContent = p.name; typeText($('#pv-text'), p.hello); $('#btn-partner-go').disabled = false;
       if (bpt && hasTTS) {
         bpt.hidden = false;
         bpt.onclick = () => toggleSpeak(bpt, p.hello);
-        startSpeak(bpt, p.hello, { silentFail: true });
       }
     };
     g.appendChild(c);
@@ -336,12 +336,13 @@ function playStory(lines, bg, banner) {
     show('scr-story'); setBg(bg); $('#st-banner').textContent = banner; $('#st-banner').hidden = !banner;
     const L = $('#st-left'), R = $('#st-right'); L.className = 'stand left'; R.className = 'stand right';
     const bs = $('#btn-speak-story');
-    if (bs) { bs.hidden = !hasTTS; bs.dataset.label = '🔊 重播'; bs.textContent = '🔊 重播'; }
+    if (bs) { bs.hidden = !hasTTS; bs.dataset.label = '🔊 朗讀'; bs.textContent = '🔊 朗讀'; }
     let k = 0, curRaw = '';
     if (bs) bs.onclick = e => { e.stopPropagation(); if (curRaw) toggleSpeak(bs, curRaw); };
     const step = async () => {
       if (typeDone) { typeDone(); return; }
-      if (k >= lines.length) { stopSpeak(); $('#scr-story').onclick = null; res(); return; }
+      stopSpeak();
+      if (k >= lines.length) { $('#scr-story').onclick = null; res(); return; }
       const ln = lines[k++];
       curRaw = ln.text;
       const text = ln.text.replace(/\{name\}/g, S.name);
@@ -352,7 +353,6 @@ function playStory(lines, bg, banner) {
         el.className = `stand ${ln.side} show${ln.angry ? ' angry' : ''}`;
         if (other.classList.contains('show')) other.classList.add('dim');
       }
-      if (hasTTS) startSpeak(bs, curRaw, { silentFail: true });
       typeText($('#st-text'), text);
     };
     $('#scr-story').onclick = step; step();
