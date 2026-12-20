@@ -160,9 +160,16 @@ def normalize_batch_tw(texts: list[str]) -> list[str]:
         return texts
     helper = (
         "import json, sys\n"
-        "from normalizer import normalize_tw_text\n"
+        "from normalizer import STATIC_DICT, POLYPHONE_MAP, normalize_tw_text\n"
         "items = json.loads(sys.stdin.read())\n"
-        "out = [normalize_tw_text(t) for t in items]\n"
+        "poly_chars = {c for (c, _) in POLYPHONE_MAP.keys()}\n"
+        "static_keys = tuple(STATIC_DICT.keys())\n"
+        "out = []\n"
+        "for t in items:\n"
+        "    if any(k in t for k in static_keys) or any(c in poly_chars for c in t):\n"
+        "        out.append(normalize_tw_text(t))\n"
+        "    else:\n"
+        "        out.append(t)\n"
         "sys.stdout.write(json.dumps(out, ensure_ascii=False))\n"
     )
     res = subprocess.run(

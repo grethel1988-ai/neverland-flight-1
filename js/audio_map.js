@@ -187,7 +187,7 @@ window.AUDIO_MAP = {
   "多加一折": "assets/audio/d20bbabbcdf7.mp3",
   "多加一撇": "assets/audio/7e1070153707.mp3",
   "多加一豎": "assets/audio/73d0d4aeb0f3.mp3",
-  "多加一點": "assets/audio/33f8f0738d17.mp3",
+  "多加一橫": "assets/audio/44b2938b1614.mp3",
   "「寫字時要保持端正的姿勢，字才能寫得工整。」下列哪一個字的結構屬於「上下結構」？": "assets/audio/b7db09f2980c.mp3",
   "花": "assets/audio/4c3c8694e591.mp3",
   "說": "assets/audio/03c1ecfe0545.mp3",
